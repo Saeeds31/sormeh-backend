@@ -11,7 +11,7 @@ use Modules\Notifications\Services\NotificationService;
 use Modules\Products\Models\Product;
 use Modules\Settings\Models\Setting;
 use Modules\Specifications\Http\Requests\StoreSpecificationRequest;
-use Modules\Specifications\Http\Requests\StoreUserSelectionsRequest;
+use Modules\Users\Http\Requests\StoreUserSelectionsRequest;
 use Modules\Specifications\Http\Requests\UpdateSpecificationRequest;
 use Modules\Specifications\Models\Specification;
 use Modules\Specifications\Models\SpecificationValue;
