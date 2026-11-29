@@ -189,7 +189,9 @@ class ProductsController extends Controller
             // موجودی محصول رو به این واریانت بده
             $simpleVariant->update([
                 'stock' => $product->stock,
+                'price' => $product->price,
             ]);
+            $this->productStockService->sync($product);
             return;
         }
 

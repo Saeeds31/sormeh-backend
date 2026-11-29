@@ -57,7 +57,7 @@ class ArticlesController extends Controller
                 if ($categoryIds->isNotEmpty()) {
                     $related = Article::with('author')
                         ->whereHas('categories', function ($q) use ($categoryIds) {
-                            $q->whereIn('categories.id', $categoryIds);
+                            $q->whereIn('id', $categoryIds);
                         })
                         ->where('id', '!=', $article->id)
                         ->latest('created_at')
