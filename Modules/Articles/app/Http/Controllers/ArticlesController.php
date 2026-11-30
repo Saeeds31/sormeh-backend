@@ -50,7 +50,7 @@ class ArticlesController extends Controller
             "front_article_{$id}",
             CacheService::TTL_ONE_DAY,
             function () use ($id) {
-                $article = Article::with('categories', 'author', 'comments')->find($id);
+                $article = Article::with('categories', 'author', 'comments.user')->find($id);
                 $categoryIds = $article->categories->pluck('id');
 
                 $related = collect();
