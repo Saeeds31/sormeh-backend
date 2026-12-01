@@ -668,6 +668,7 @@ class ProductsController extends Controller
             ],
             'attributes_order' => $attributeOrder,
             'attributes' => $attributes,
+            'comments' => $product->comments,
             'nested_map' => $nestedMap,
             'variants' => $variants->map(function ($variant) {
                 return [
