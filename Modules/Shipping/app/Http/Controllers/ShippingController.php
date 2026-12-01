@@ -5,6 +5,7 @@ namespace Modules\Shipping\Http\Controllers;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Modules\Addresses\Models\Address;
 use Modules\Cart\Models\Cart;
 use Modules\Notifications\Services\NotificationService;
@@ -44,7 +45,10 @@ class ShippingController extends Controller
     public function store(ShippingStoreRequest $request, NotificationService $notifications)
     {
         $data = $request->validated();
-
+        if ($request->hasFile('icon')) {
+            $path = $request->file('icon')->store('shipping', 'public');
+            $data['icon'] = $path;
+        }
         $shipping = DB::transaction(function () use ($data) {
             $exists = Shipping::where('for_club', 1)
                 ->where('is_free', 1)
@@ -103,6 +107,14 @@ class ShippingController extends Controller
     public function update(ShippingUpdateRequest $request, Shipping $shippingMethod, NotificationService $notifications)
     {
         $data = $request->validated();
+        if ($request->hasFile('icon')) {
+            // Delete old icon if exists
+            if ($shippingMethod->icon) {
+                Storage::disk('public')->delete($shippingMethod->icon);
+            }
+            $path = $request->file('icon')->store('shipping', 'public');
+            $data['icon'] = $path;
+        }
 
         DB::transaction(function () use ($data, $shippingMethod) {
             // --- بررسی منطق: فقط یک روش ارسال رایگان باشگاه ---
