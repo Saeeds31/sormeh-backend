@@ -480,6 +480,9 @@ class ProductsController extends Controller
         }
 
         switch ($request->get('sort')) {
+            case 'is_trend':
+                $query->orderByDesc('is_trend');
+                break;
             case 'cheapest':
                 $query->orderBy('price', 'ASC');
                 break;

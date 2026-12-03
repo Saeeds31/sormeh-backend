@@ -120,8 +120,16 @@ class ClubController extends Controller
     {
         $user = auth()->user();
         $row  = UserPoint::firstOrCreate(['user_id' => $user->id]);
-
+        $missions = [
+            'beauty' => PointTransaction::where('user_id', $user->id)
+                ->where('source', 'preferences')
+                ->exists(),
+            'profile' => PointTransaction::where('user_id', $user->id)
+                ->where('source', 'profile')
+                ->exists()
+        ];
         return response()->json([
+            'missions'                  => $missions,
             'total_points'           => $row->total_points,
             'level'                  => $row->level,
             'discount_percent'       => $this->levels->discountFor($row->level),
