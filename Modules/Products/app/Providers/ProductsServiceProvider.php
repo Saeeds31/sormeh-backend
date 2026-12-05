@@ -61,6 +61,9 @@ class ProductsServiceProvider extends ServiceProvider
         $this->app->booted(function () {
             $schedule = $this->app->make(Schedule::class);
             $schedule->command('products:publish-scheduled')->everyFiveMinutes()->runInBackground();
+            $schedule->command('wishlist:send-reminders --days=30')
+                ->dailyAt('10:00')
+                ->withoutOverlapping();
             $schedule->command('products:send-low-stock-notifications')
                 ->dailyAt('03:00')
                 ->timezone('Asia/Tehran')
