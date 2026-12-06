@@ -617,6 +617,7 @@ class ProductsController extends Controller
                     $attributesById[$attr->id]['values'][$value->id] = [
                         'id' => $value->id,
                         'value' => $value->value,
+                        'extra' => $value->extra_value,
                         'is_available' => $isAvailable
                     ];
                 } else {
@@ -719,7 +720,8 @@ class ProductsController extends Controller
                             'id' => $v->id,
                             'attribute_id' => $v->attribute->id,
                             'attribute' => $v->attribute->name,
-                            'value' => $v->value
+                            'value' => $v->value,
+                            'extra' => $v->extra_value
                         ];
                     })->values()
                 ];
