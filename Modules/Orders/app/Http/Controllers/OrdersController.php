@@ -500,17 +500,12 @@ class OrdersController extends Controller
         $newStatus = $data['status'];
         $oldStatus = $order->status;
 
-        // وضعیت‌هایی که «پایدار/نهایی» محسوب می‌شوند (امتیاز و مزایا فعال)
-        $paidLikeStatuses   = ['paid', 'completed', 'shipped', 'delivered'];
-        // وضعیت‌هایی که «لغو/ناموفق» محسوب می‌شوند (امتیاز و مزایا برگردانده می‌شوند)
-        $cancelLikeStatuses = ['failed', 'canceled', 'returned'];
-
-        return DB::transaction(function () use ($order, $newStatus, $oldStatus, $paidLikeStatuses, $cancelLikeStatuses) {
+        return DB::transaction(function () use ($order, $newStatus, $oldStatus) {
 
             // ================================================================
             // 0) بارگذاری فرزندان
             // ================================================================
-            $order->load(['childOrders.items.variant', 'items.variant', 'user']);
+            $order->load(['childOrders.items.variant', 'items.variant']);
 
             // ================================================================
             // 1) تغییر وضعیت به paid → فقط سفارش والد پرداخت می‌شود
@@ -526,6 +521,39 @@ class OrdersController extends Controller
                     return response()->json([
                         'success' => false,
                         'message' => 'کاربر سفارش یافت نشد',
+                    ], 422);
+                }
+
+                // ★ بررسی موجودی محصولات (قبل از هر تغییری)
+                $variantsToDeduct = [];
+                $stockErrors = [];
+
+                // اگر یک واریانت در چند آیتم تکرار شده باشد، تعدادها جمع می‌شوند
+                foreach ($order->items->groupBy('variant_id') as $variantId => $items) {
+                    $needed = (int) $items->sum('quantity');
+
+                    // قفل ردیف برای جلوگیری از رقابت همزمان
+                    $variant = $items->first()->variant()->lockForUpdate()->first();
+
+                    if (!$variant) {
+                        $stockErrors[] = "یکی از محصولات سفارش (تنوع #{$variantId}) یافت نشد";
+                        continue;
+                    }
+
+                    if ($variant->stock < $needed) {
+                        $name = $variant->product?->name ?? "تنوع #{$variant->id}";
+                        $stockErrors[] = "«{$name}» موجودی کافی ندارد (موجودی: {$variant->stock} - درخواستی: {$needed})";
+                        continue;
+                    }
+
+                    $variantsToDeduct[] = ['variant' => $variant, 'quantity' => $needed];
+                }
+
+                if (!empty($stockErrors)) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'تایید سفارش ممکن نیست: ' . implode(' | ', $stockErrors),
+                        'errors'  => $stockErrors,
                     ], 422);
                 }
 
@@ -554,7 +582,6 @@ class OrdersController extends Controller
                 $user->wallet->decrement('balance', $totalAmount);
                 $user->wallet->refresh();
 
-                // ثبت تراکنش
                 $user->wallet->transactions()->create([
                     'type' => 'debit',
                     'order_id' => $order->id,
@@ -564,17 +591,21 @@ class OrdersController extends Controller
                     'balance_after' => $user->wallet->balance,
                 ]);
 
-                // آپدیت فیلدهای پرداخت فقط برای والد
+                // ★ کسر موجودی محصولات
+                foreach ($variantsToDeduct as $row) {
+                    $row['variant']->decrement('stock', $row['quantity']);
+                    $this->productStockService->sync($row['variant']->product);
+                }
+
                 $order->payment_status = 'paid';
                 $order->payment_method = 'wallet';
                 $order->wallet_payment = $totalAmount;
             }
-
             // ================================================================
             // 2) تغییر وضعیت به canceled/failed/returned → لغو والد + فرزندان paid
             // ================================================================
             if (
-                in_array($newStatus, $cancelLikeStatuses)
+                in_array($newStatus, ['failed', 'canceled', 'returned'])
                 && $order->payment_status === 'paid'
             ) {
                 $user = $order->user;
@@ -588,11 +619,13 @@ class OrdersController extends Controller
                         $user->load('wallet');
                     }
 
+                    // ★ فقط فرزندانی که paid هستند + خود والد
                     $paidChildOrders = $order->childOrders
                         ->where('status', 'paid');
 
                     $ordersToCancel = collect([$order])->merge($paidChildOrders);
 
+                    // محاسبه مبلغ برگشتی
                     $refundAmount = $ordersToCancel->sum('total');
 
                     if ($refundAmount > 0) {
@@ -609,8 +642,8 @@ class OrdersController extends Controller
                         ]);
                     }
 
+                    // برگشت موجودی محصولات + آپدیت payment_status
                     foreach ($ordersToCancel as $o) {
-                        // برگشت موجودی محصولات
                         foreach ($o->items as $item) {
                             $variant = $item->variant;
                             if ($variant) {
@@ -620,19 +653,6 @@ class OrdersController extends Controller
                         }
                         $o->payment_status = 'failed';
                         $o->save();
-
-                        // ===== باشگاه مشتریان: برگشت امتیاز =====
-                        $this->clubService->reversePointsForOrder($o);
-
-                        // ===== باشگاه مشتریان: برگشت سهمیه ارسال رایگان =====
-                        app(ClubBenefitService::class)
-                            ->releaseFreeShippingUsage($o);
-
-                        // توجه: تخفیف باشگاه (discount) را حذف نمی‌کنیم چون
-                        // پول کل سفارش برگشته و در محاسبه بعدی لحاظ می‌شود.
-                        // اگر سیاستت این است که تخفیف هم برگردد، خط زیر را فعال کن:
-                        // \Modules\Club\Models\ClubBenefitUsage::where('order_id', $o->id)
-                        //     ->where('benefit_type', 'discount')->delete();
                     }
                 }
             }
@@ -642,42 +662,13 @@ class OrdersController extends Controller
             // ================================================================
             $order->status = $newStatus;
             $order->save();
-
             // ================================================================
             // 4) به‌روزرسانی وضعیت فرزندان (یک سطح)
             // ================================================================
             $this->updateChildOrdersStatus($order, $newStatus);
 
             // ================================================================
-            // 5) باشگاه مشتریان: اعطای امتیاز و ثبت مزایا اگر به paid-like رسید
-            // ================================================================
-            if (
-                in_array($newStatus, $paidLikeStatuses)
-                && $order->payment_status === 'paid'
-            ) {
-                $user = $order->user;
-
-                if ($user) {
-                    $clubBenefits = app(ClubBenefitService::class);
-
-                    // 1) اعطای امتیاز بابت سفارش
-                    $this->clubService->awardForOrder($order);
-
-                    // 2) ثبت مصرف تخفیف باشگاه
-                    if ((int) $order->club_discount > 0) {
-                        $clubBenefits->markDiscountUsed($user, $order, (int) $order->club_discount);
-                    }
-
-                    // 3) ثبت مصرف ارسال رایگان (اگر shipping_id = روش رایگان باشگاه)
-                    $freeShippingMethod = Shipping::freeShippingForClub();
-                    if ($freeShippingMethod && (int) $order->shipping_id === (int) $freeShippingMethod->id) {
-                        $clubBenefits->markFreeShippingUsed($user, $order);
-                    }
-                }
-            }
-
-            // ================================================================
-            // 6) نوتیفیکیشن
+            // 5) نوتیفیکیشن
             // ================================================================
             $this->notifications->create(
                 "تغییر وضعیت",
@@ -687,7 +678,7 @@ class OrdersController extends Controller
             );
 
             // ================================================================
-            // 7) پیامک
+            // 6) پیامک
             // ================================================================
             try {
                 if ($order->user && $order->user->mobile) {
