@@ -37,7 +37,6 @@ class ProductVariantController extends Controller
         foreach ($data['variants'] as $variantData) {
             // اطلاعات پایه تنوع
             $variantFields = [
-                'wp_added' => false,
                 'sku'   => $variantData['sku'] ?? null,
                 'price' => $variantData['price'],
                 'stock' => $variantData['stock'] ?? 0,
@@ -138,7 +137,7 @@ class ProductVariantController extends Controller
     public function updateAll(Request $request, Product $product, NotificationService $notifications)
     {
         $data = $request->validate([
-            'variants' => 'required|array',
+            'variants' => 'present|array',
             'variants.*.id' => 'nullable|exists:product_variants,id',
             'variants.*.sku' => 'nullable|string|max:255',
             'variants.*.price' => 'required|numeric',
@@ -152,12 +151,37 @@ class ProductVariantController extends Controller
         ]);
 
         return DB::transaction(function () use ($data, $product, $notifications) {
-
             // ============================================================
-            // ۱. حذف واریانت پیش‌فرض فیک (wp_added=false + values خالی)
+            // ۰. اگه variants خالی ارسال شد: حذف همه تنوع‌ها + ساخت تنوع فیک
+            // ============================================================
+            if (empty($data['variants'])) {
+                // حذف همه واریانت‌ها (با چک سفارش)
+                foreach ($product->variants()->get() as $variant) {
+                    $this->safeDeleteVariant($variant);
+                }
+
+                // ساخت تنوع فیک جدید
+                $fakeVariant = $product->variants()->create([
+                    'price'    => $product->price,
+                    'stock'    => $product->stock ?? 0,
+                    'sku'      => $product->sku,
+                ]);
+
+                $this->productStockService->sync($product);
+
+                $notifications->create(
+                    "ویرایش تنوع‌های محصول",
+                    "تنوع‌های محصول {$product->title} ویرایش شد",
+                    "notification_product",
+                    ['product' => $product->id]
+                );
+
+                return response()->json([$fakeVariant->load('values')]);
+            }
+            // ============================================================
+            // ۱. حذف واریانت پیش‌فرض فیک  values خالی
             // ============================================================
             $fakeVariants = $product->variants()
-                ->where('wp_added', false)
                 ->whereDoesntHave('values')
                 ->get();
 
@@ -167,7 +191,7 @@ class ProductVariantController extends Controller
             }
 
             // ============================================================
-            // ۲. حذف واریانت‌های wp_added=false که توی درخواست نیومدن
+            // ۲. حذف واریانت‌های  که توی درخواست نیومدن
             // ============================================================
             $sentVariantIds = collect($data['variants'])
                 ->pluck('id')
@@ -175,7 +199,6 @@ class ProductVariantController extends Controller
                 ->toArray();
 
             $variantsToDelete = $product->variants()
-                ->where('wp_added', false)
                 ->whereHas('values')  // فقط واریانت‌هایی که values دارند
                 ->whereNotIn('id', $sentVariantIds)
                 ->get();
@@ -185,7 +208,7 @@ class ProductVariantController extends Controller
             }
 
             // ============================================================
-            // ۳. آپدیت/ایجاد واریانت‌های ارسال‌شده (فقط wp_added=false)
+            // ۳. آپدیت/ایجاد واریانت‌های ارسال‌شده 
             // ============================================================
             $variants = [];
 
@@ -201,13 +224,9 @@ class ProductVariantController extends Controller
                         ->where('id', $variantData['id'])
                         ->firstOrFail();
 
-                    // ⛔ اگه wp_added=true بود، کلاً نادیده بگیر
-                    if ($variant->wp_added) {
-                        continue;
-                    }
+
 
                     $variantFields = [
-                        'wp_added' => false,
                         'sku'   => $variantData['sku'] ?? null,
                         'price' => $variantData['price'],
                         'stock' => $variantData['stock'] ?? 0,
@@ -227,12 +246,10 @@ class ProductVariantController extends Controller
 
                     $variant->update($variantFields);
                 } else {
-                    // واریانت جدید → همیشه wp_added=false
                     $variantFields = [
                         'sku'      => $variantData['sku'] ?? null,
                         'price'    => $variantData['price'],
                         'stock'    => $variantData['stock'] ?? 0,
-                        'wp_added' => false,
                     ];
 
                     if ($hasValidDiscount) {
@@ -260,7 +277,7 @@ class ProductVariantController extends Controller
             // ۴. sync نهایی موجودی محصول
             // ============================================================
             $this->productStockService->sync($product);
-           
+
 
             $notifications->create(
                 "ویرایش تنوع‌های محصول",
