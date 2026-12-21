@@ -25,6 +25,7 @@ use Modules\Orders\Http\Requests\OrderUpdateRequest;
 use Modules\Orders\Models\Order;
 use Modules\Payment\Services\OrderWalletSettlement;
 use Modules\Payment\Services\PaymentCompletionService;
+use Modules\Payment\Services\PaymentGatewayDiscountService;
 use Modules\Payment\Services\PaymentService;
 use Modules\Products\Models\ProductVariant;
 use Modules\Products\Services\ProductStockService;
@@ -287,6 +288,7 @@ class OrdersController extends Controller
             'club_discount'   => 'nullable|numeric|min:0',
             'shipping_cost' => 'nullable|numeric|min:0',
             'total' => 'required|numeric|min:0',
+            'payment_gateway_discount' => 'required|numeric|min:0',
             'items' => 'required|array|min:1',
             'items.*.product_id' => 'required|exists:products,id',
             'items.*.product_variant_id' => 'required|exists:product_variants,id',
@@ -413,6 +415,7 @@ class OrdersController extends Controller
                 'shipping_id'     => $data['shipping_id'],
                 'user_note'       => $data['user_note'] ?? null,
                 'subtotal'        => $data['subtotal'],
+                'payment_gateway_discount'        => $data['payment_gateway_discount'],
                 'discount_amount' => $data['discount_amount'] ?? 0,
                 'club_discount'   => $clubDiscount,          // ← جدید
                 'source'          => 'website',
@@ -913,6 +916,17 @@ class OrdersController extends Controller
         // 7. جمع نهایی
         $total = $subtotal - $discountAmount - $clubDiscount + $shippingCost;
 
+        // ================================================================
+        // ★ تخفیف درگاه نقدی
+        // ================================================================
+        $gatewayName = $request->payment_method === 'online'
+            ? $request->gateway
+            : null;
+
+        $gatewayDiscount = app(PaymentGatewayDiscountService::class)
+            ->calculateDiscount($gatewayName, (int) $total);
+
+        $total -= $gatewayDiscount;
         // 8. بررسی موجودی کیف پول
         $walletBalance = $user->wallet?->balance ?? 0;
         $fromWallet = 0;
@@ -955,6 +969,7 @@ class OrdersController extends Controller
             $reservationType,
             $reservedUntil,
             $usingFreeShipping,
+            $gatewayDiscount,
             $clubDiscount
         ) {
             // ================================================================
@@ -1027,6 +1042,7 @@ class OrdersController extends Controller
                 'total' => $total,
                 'user_note' => $user_note,
                 'club_discount'   => $clubDiscount,
+                'payment_gateway_discount' => $gatewayDiscount,
                 'wallet_payment' => $fromWallet,
                 'online_payment' => $toPayOnline,
                 'payment_method' => $request->payment_method,
@@ -1348,6 +1364,16 @@ class OrdersController extends Controller
         // 7) مبلغ پرداختی
         // --------------------------------------------------------
         $payable = max(0, $subtotal - $productDiscount - $couponDiscount - $clubDiscount + $shippingCost);
+
+        // ★ تخفیف درگاه نقدی (فقط برای نمایش)
+        $gatewayName = $request->payment_method === 'online'
+            ? $request->gateway
+            : null;
+
+        $gatewayDiscount = app(PaymentGatewayDiscountService::class)
+            ->calculateDiscount($gatewayName, (int) $payable);
+
+        $payableAfterGatewayDiscount = max(0, $payable - $gatewayDiscount);
         $expectedCoins = 0;
         if ($clubEnabled) {
             $rateAmount = (int) Setting::where('key', 'club.point_rate_amount')->value('value');
@@ -1368,7 +1394,8 @@ class OrdersController extends Controller
                 'club_discount'         => (int) $clubDiscount,
                 'club_discount_percent' => $clubDiscountPercent,
                 'expected_coins'        => $expectedCoins,
-                'payable_amount'        => (int) $payable,
+                'gateway_discount'      => (int) $gatewayDiscount,
+                'payable_amount'        => (int) $payableAfterGatewayDiscount,
             ],
             'address' => $address,
             'wallet'  => $user->wallet,

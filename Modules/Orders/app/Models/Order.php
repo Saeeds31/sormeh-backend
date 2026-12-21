@@ -40,6 +40,7 @@ class Order extends Model
         'reserved_until',
         'parent_order_id',
         'source',
+        'payment_gateway_discount',
         'external_order_id'
     ];
 

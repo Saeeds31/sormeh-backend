@@ -15,6 +15,7 @@ use Modules\Orders\Models\Order;
 use Modules\Products\Services\ProductStockService;
 use Modules\Wallet\Services\WalletService;
 use Modules\Coupons\Services\CouponService;
+use Modules\Payment\Services\PaymentGatewayDiscountService;
 use Modules\Products\Models\ProductVariant;
 use Modules\Shipping\Models\Shipping;
 use Modules\Shipping\Services\ShippingService;
@@ -154,6 +155,13 @@ class CardTransferController extends Controller
         // محاسبه مبلغ نهایی
         $total = $subtotal - $discountAmount + $shippingCost;
         // ================================================================
+        // ★ تخفیف درگاه نقدی (کارت به کارت)
+        // ================================================================
+        $gatewayDiscount = app(PaymentGatewayDiscountService::class)
+            ->calculateDiscount('card_transfer', (int) $total);
+
+        $total -= $gatewayDiscount;
+        // ================================================================
         // ★ شروع تراکنش با قفل کامل ★
         // ================================================================
 
@@ -165,6 +173,7 @@ class CardTransferController extends Controller
             $shippingCost,
             $total,
             $request,
+            $gatewayDiscount,
             $coupon,
             $shippingMethod,
             $address,
@@ -200,6 +209,7 @@ class CardTransferController extends Controller
                 'address_id' => $address->id,
                 'shipping_id' => $shippingMethod->id,
                 'subtotal' => $subtotal,
+                'payment_gateway_discount'  => $gatewayDiscount,
                 'discount_amount' => $discountAmount,
                 'shipping_cost' => $shippingCost,
                 'total' => $total,
