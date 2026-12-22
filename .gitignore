@@ -1,5 +1,4 @@
 *.log
-*.zip
 .DS_Store
 .env.backup
 .env.production
@@ -22,3 +21,5 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+*.zip
