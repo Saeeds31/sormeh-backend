@@ -34,7 +34,7 @@ class ProductStoreRequest extends FormRequest
                 'string',
                 'min:3',
                 'max:255',
-                'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/'
+                'regex:/^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u'
             ],
             'stock'            => ['nullable', 'integer', 'min:0'],
             'price'            => ['required', 'integer', 'min:0'],
