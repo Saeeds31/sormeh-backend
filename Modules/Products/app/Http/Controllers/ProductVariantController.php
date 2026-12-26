@@ -13,6 +13,7 @@ use Modules\Products\Http\Requests\ProductVariantUpdateRequest;
 use Modules\Products\Models\Product;
 use Modules\Products\Models\ProductVariant;
 use Modules\Products\Services\ProductStockService;
+use Modules\Settings\Models\Setting;
 
 class ProductVariantController extends Controller
 {
@@ -37,10 +38,19 @@ class ProductVariantController extends Controller
 
         foreach ($data['variants'] as $variantData) {
             // اطلاعات پایه تنوع
+            $usdRate = $this->getUsdRate();
+            $isUsd = (bool) $product->price_is_usd;
+
+            $priceToman = $isUsd
+                ? (int) round(($variantData['price_usd'] ?? 0) * $usdRate)
+                : (int) ($variantData['price'] ?? 0);
+
             $variantFields = [
-                'sku'   => $variantData['sku'] ?? null,
-                'price' => $variantData['price'],
-                'stock' => $variantData['stock'] ?? 0,
+                'sku'          => $variantData['sku'] ?? null,
+                'price'        => $priceToman,
+                'price_is_usd' => $isUsd,
+                'price_usd'    => $isUsd ? ($variantData['price_usd'] ?? null) : null,
+                'stock'        => $variantData['stock'] ?? 0,
             ];
 
             // بررسی اینکه آیا تنوع تخفیف جداگانه داره
@@ -142,7 +152,8 @@ class ProductVariantController extends Controller
             'variants' => 'nullable|array',
             'variants.*.id' => 'nullable|exists:product_variants,id',
             'variants.*.sku' => 'nullable|string|max:255',
-            'variants.*.price' => 'exclude_if:variants,[]|required|numeric',
+            'variants.*.price' => 'nullable|numeric',
+            'variants.*.price_usd' => 'nullable|integer|min:0',
             'variants.*.stock' => 'nullable|integer',
             'variants.*.discount_value' => ['nullable', 'integer', 'min:0'],
             'variants.*.discount_type' => ['nullable', 'in:percent,fixed'],
@@ -153,6 +164,8 @@ class ProductVariantController extends Controller
         ]);
 
         return DB::transaction(function () use ($data, $product, $notifications) {
+            $usdRate = $this->getUsdRate();
+            $isUsd = (bool) $product->price_is_usd;
             // ============================================================
             // ۰. اگه variants خالی ارسال شد: حذف همه تنوع‌ها + ساخت تنوع فیک
             // ============================================================
@@ -166,6 +179,8 @@ class ProductVariantController extends Controller
                 $fakeVariant = $product->variants()->create([
                     'price'    => $product->price,
                     'stock'    => $product->stock ?? 0,
+                    'price_is_usd' => $isUsd,
+                    'price_usd'    => $isUsd ? $product->price_usd : null,
                     'sku'      => $product->sku,
                 ]);
 
@@ -226,11 +241,14 @@ class ProductVariantController extends Controller
                         ->where('id', $variantData['id'])
                         ->firstOrFail();
 
-
-
+                    $priceToman = $isUsd
+                        ? (int) round(($variantData['price_usd'] ?? 0) * $usdRate)
+                        : (int) ($variantData['price'] ?? 0);
                     $variantFields = [
                         'sku'   => $variantData['sku'] ?? null,
-                        'price' => $variantData['price'],
+                        'price'        => $priceToman,
+                        'price_is_usd' => $isUsd,
+                        'price_usd'    => $isUsd ? ($variantData['price_usd'] ?? null) : null,
                         'stock' => $variantData['stock'] ?? 0,
                     ];
 
@@ -248,9 +266,14 @@ class ProductVariantController extends Controller
 
                     $variant->update($variantFields);
                 } else {
+                    $priceToman = $isUsd
+                        ? (int) round(($variantData['price_usd'] ?? 0) * $usdRate)
+                        : (int) ($variantData['price'] ?? 0);
                     $variantFields = [
                         'sku'      => $variantData['sku'] ?? null,
-                        'price'    => $variantData['price'],
+                        'price'        => $priceToman,
+                        'price_is_usd' => $isUsd,
+                        'price_usd'    => $isUsd ? ($variantData['price_usd'] ?? null) : null,
                         'stock'    => $variantData['stock'] ?? 0,
                     ];
 
@@ -311,5 +334,10 @@ class ProductVariantController extends Controller
 
         // حذف خود واریانت
         $variant->delete();
+    }
+    protected function getUsdRate(): int
+    {
+        $rate = Setting::where('key', 'usd_rate')->first()?->value;
+        return (int) ($rate ?? 0);
     }
 }

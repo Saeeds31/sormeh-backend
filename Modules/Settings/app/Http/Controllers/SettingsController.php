@@ -3,7 +3,11 @@
 namespace Modules\Settings\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Support\CacheService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Modules\Products\Models\Product;
+use Modules\Products\Models\ProductVariant;
 use Modules\Settings\Http\Requests\SettingStoreRequest;
 use Modules\Settings\Http\Requests\SettingUpdateRequest;
 use Modules\Settings\Models\Setting;
@@ -86,7 +90,6 @@ class SettingsController extends Controller
      */
     public function saveGroup(Request $request, $group)
     {
-
         $data = $request->validate([
             'settings' => 'required|array',
             'settings.*.id'    => 'nullable|integer|exists:settings,id',
@@ -95,9 +98,11 @@ class SettingsController extends Controller
             'settings.*.type'  => 'required|string|in:string,boolean,number,json,text,image,editor',
         ]);
 
+        // مقدار قبلی نرخ دلار
+        $oldRate = Setting::where('key', 'usd_rate')->first()?->value;
+
         foreach ($data['settings'] as $item) {
             if (!empty($item['id'])) {
-                // اگر id موجود بود => آپدیت
                 $setting = Setting::find($item['id']);
                 $setting->update([
                     'key'   => $item['key'],
@@ -106,7 +111,6 @@ class SettingsController extends Controller
                     'group' => $group,
                 ]);
             } else {
-                // اگر id نبود => ایجاد جدید
                 Setting::create([
                     'key'   => $item['key'],
                     'value' => $item['value'],
@@ -116,6 +120,34 @@ class SettingsController extends Controller
             }
         }
 
+        // مقدار جدید نرخ دلار
+        $newRate = Setting::where('key', 'usd_rate')->first()?->value;
+
+        // اگه تغییر کرده، محاسبه مجدد
+        if ((int) $oldRate !== (int) $newRate) {
+            $this->recalculateUsdPrices((int) $newRate);
+        }
+
         return response()->json(['message' => 'Group settings saved successfully']);
+    }
+
+    protected function recalculateUsdPrices(int $newRate): void
+    {
+        $usdProducts = Product::where('price_is_usd', true)->get();
+        foreach ($usdProducts as $product) {
+            $product->price = (int) round(($product->price_usd ?? 0) * $newRate);
+            $product->saveQuietly();
+            Cache::forget("product_final_price_{$product->id}");
+            CacheService::forget("product_detail_{$product->id}");
+        }
+
+        $usdVariants = ProductVariant::where('price_is_usd', true)->get();
+        foreach ($usdVariants as $variant) {
+            $variant->price = (int) round(($variant->price_usd ?? 0) * $newRate);
+            $variant->saveQuietly();
+            Cache::forget("variant_final_price_{$variant->id}");
+        }
+
+        CacheService::forgetProducts();
     }
 }

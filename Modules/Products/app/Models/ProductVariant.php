@@ -21,6 +21,8 @@ class ProductVariant extends Model
         'wp_added',
         'sku',
         'price',
+        'price_is_usd',
+        'price_usd',
         'stock',
         'discount_value',
         'discount_type',
@@ -35,6 +37,8 @@ class ProductVariant extends Model
     protected $casts = [
         'price' => 'integer',
         'stock' => 'integer',
+        'price_is_usd' => 'boolean',
+        'price_usd'    => 'integer',
         'discount_value' => 'integer',
     ];
 

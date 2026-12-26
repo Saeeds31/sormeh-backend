@@ -39,9 +39,16 @@ class Product extends Model
         'sku',
         'stock',
         'price',
+        'price_is_usd',
+        'price_usd',
         'low_stock_threshold',
         'slug',
         'video'
+    ];
+    protected $casts = [
+        'price_is_usd' => 'boolean',
+        'price_usd'    => 'integer',
+        'price'    => 'integer',
     ];
     protected $appends = ['final_price'];
 

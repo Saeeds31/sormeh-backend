@@ -15,6 +15,7 @@ use Modules\Products\Http\Requests\ProductUpdateRequest;
 use Modules\Products\Models\Product;
 use Modules\Products\Models\ProductVariant;
 use Modules\Products\Services\ProductStockService;
+use Modules\Settings\Models\Setting;
 use Modules\Wishlist\Models\Wishlist;
 
 class ProductsController extends Controller
@@ -97,7 +98,14 @@ class ProductsController extends Controller
             $data['discount_start_at'] = null;
             $data['discount_end_at'] = null;
         }
+        $usdRate = $this->getUsdRate();
+        $isUsd = !empty($data['price_is_usd']);
 
+        if ($isUsd) {
+            $data['price'] = (int) round(($data['price_usd'] ?? 0) * $usdRate);
+        } else {
+            $data['price_usd'] = null;
+        }
         $product = Product::create($data);
 
         // دسته‌بندی‌ها
@@ -118,6 +126,8 @@ class ProductsController extends Controller
         // ساخت تنوع پیش فرض
         $variantData = [
             'price' => $product->price,
+            'price_is_usd' => $isUsd,
+            'price_usd'    => $isUsd ? $product->price_usd : null,
             'wp_added' => false,
             'stock' => $product->stock ?? 0,
             'sku' => $product->sku,
@@ -166,6 +176,8 @@ class ProductsController extends Controller
      */
     protected function handleVariantsSyncAfterUpdate(Product $product): void
     {
+
+        $isUsd = (bool) $product->price_is_usd;
         // ۱. بررسی: آیا بیش از یک واریانت با values داریم که wp_added=false باشه؟
         $hasMultipleVariantsWithValues = $product->variants()
             ->where('wp_added', false)
@@ -190,6 +202,8 @@ class ProductsController extends Controller
             $simpleVariant->update([
                 'stock' => $product->stock,
                 'price' => $product->price,
+                'price_is_usd' => $isUsd,
+                'price_usd'    => $isUsd ? $product->price_usd : null,
             ]);
             $this->productStockService->sync($product);
             return;
@@ -199,6 +213,8 @@ class ProductsController extends Controller
         $product->variants()->create([
             'sku'      => $product->sku,
             'price'    => $product->price ?? 0,
+            'price_is_usd' => $isUsd,
+            'price_usd'    => $isUsd ? $product->price_usd : null,
             'stock'    => $product->stock ?? 0,
             'wp_added' => false,
         ]);
@@ -271,6 +287,27 @@ class ProductsController extends Controller
                 $data['discount_type'] = null;
                 $data['discount_start_at'] = null;
                 $data['discount_end_at'] = null;
+            }
+        }
+        $usdRate = $this->getUsdRate();
+
+        // تشخیص اینکه کاربر تیک دلار رو تغییر داده یا نه
+        $isUsdSubmitted = array_key_exists('price_is_usd', $data);
+        $isUsd = $isUsdSubmitted
+            ? !empty($data['price_is_usd'])
+            : (bool) $product->price_is_usd;
+
+        if ($isUsd) {
+            // اگه price_usd ارسال شده، price رو محاسبه کن
+            if (array_key_exists('price_usd', $data) && $data['price_usd'] !== null) {
+                $data['price'] = (int) round($data['price_usd'] * $usdRate);
+            }
+            $data['price_is_usd'] = true;
+        } else {
+            // حالت تومنی: price_usd رو نال کن
+            $data['price_usd'] = null;
+            if ($isUsdSubmitted) {
+                $data['price_is_usd'] = false;
             }
         }
         // اگر تخفیف ارسال نشده → هیچ کاری با تنوع‌ها نکن
@@ -848,5 +885,10 @@ class ProductsController extends Controller
             'success' => true,
             'data'    => $products,
         ]);
+    }
+    protected function getUsdRate(): int
+    {
+        $rate = Setting::where('key', 'usd_rate')->first()?->value;
+        return (int) ($rate ?? 0);
     }
 }

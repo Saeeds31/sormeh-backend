@@ -34,7 +34,9 @@ class ProductUpdateRequest extends FormRequest
             'is_rechargeable'       => ['nullable', 'boolean'],
             'is_trend'       => ['nullable', 'boolean'],
             'stock'            => ['nullable', 'integer', 'min:0'],
-            'price'            => ['nullable', 'integer', 'min:0'],
+            'price'         => ['nullable', 'integer', 'min:0'],
+            'price_is_usd'  => ['nullable', 'boolean'],
+            'price_usd'     => ['nullable', 'integer', 'min:0', 'required_if:price_is_usd,1'],
             'slug' => [
                 'nullable',
                 'string',
